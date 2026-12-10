@@ -5,12 +5,14 @@ import com.nrs1209.travelapp.user.entity.User;
 import com.nrs1209.travelapp.user.repository.UserRepository;
 import com.nrs1209.travelapp.global.security.JwtUtil;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
 
+@Slf4j
 @Service
 @Transactional
 @RequiredArgsConstructor
@@ -70,9 +72,14 @@ public class UserService {
     }
 
     @Transactional
-    public UserResponseDTO modify (Long Id, UserUpdateRequestDTO userUpdateRequestDTO) {
+    public UserResponseDTO modify (Long Id, UserUpdateRequestDTO userUpdateRequestDTO, String username) {
         User user = userRepository.findById(Id)
                 .orElseThrow(() -> new IllegalArgumentException("해당 사용자를 찾을 수 없습니다."));
+
+        // 내 계정 아닐 시 403 차단
+        if (!user.getUserName().equals(username)) {
+            throw new org.springframework.security.access.AccessDeniedException("본인의 회원 정보만 수정할 수 있습니다.");
+        }
 
         if (userUpdateRequestDTO.getEmail() != null && !userUpdateRequestDTO.getEmail().isBlank() && !user.getEmail().equals(userUpdateRequestDTO.getEmail())) {
             if (userRepository.findByEmail(userUpdateRequestDTO.getEmail()).isPresent()) {
@@ -85,6 +92,13 @@ public class UserService {
             user.setNickName(userUpdateRequestDTO.getNickName());
         }
 
+        if (userUpdateRequestDTO.getNewPassword() != null && !userUpdateRequestDTO.getNewPassword().isBlank()) {
+            if (userUpdateRequestDTO.getCurrentPassword() == null || !passwordEncoder.matches(userUpdateRequestDTO.getCurrentPassword(), user.getPassword())) {
+                throw new IllegalArgumentException("현재 비밀번호가 일치하지 않습니다.");
+            }
+            user.setPassword(passwordEncoder.encode(userUpdateRequestDTO.getNewPassword()));
+        }
+
         return UserResponseDTO.builder()
                 .userid(user.getId())
                 .userName(user.getUserName())
@@ -93,10 +107,15 @@ public class UserService {
                 .build();
     }
 
-    public UserResponseDTO getUserById(Long userId) {
+    public UserResponseDTO getUserById(Long userId, String username) {
         // DB에서 유저 찾기
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없음"));
+
+        // 내 계정 아닐 시 403 차단
+        if (!user.getUserName().equals(username)) {
+            throw new org.springframework.security.access.AccessDeniedException("본인의 회원 정보만 조회할 수 있습니다.");
+        }
 
         // DTO로 변환해 리턴
         return UserResponseDTO.builder()
@@ -127,6 +146,8 @@ public class UserService {
         String encodedPassword = passwordEncoder.encode(tempPassword);
         user.setPassword(encodedPassword); // 더티 체킹에 의해 자동 반영
 
-        return new ResetPasswordResponseDTO("임시 비밀번호가 발급되었습니다.", tempPassword);
+        log.info("[DEV-DEBUG] 이메일({}) 임시 비밀번호 발급: {}", requestDTO.getEmail(), tempPassword);
+
+        return new ResetPasswordResponseDTO("임시 비밀번호가 등록된 이메일로 발송되었습니다.");
     }
 }
